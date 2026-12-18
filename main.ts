@@ -1,16 +1,29 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// SWITCHYARD: a top-down 2D stealth game about slipping through nine relay vaults of a rail
+// switchyard without being seen. Each vault is guarded by a mix of three archetypes: the
+// PATROLMAN walks a fixed beat, the SWEEPER pans a wide cone back and forth, and the LISTENER
+// sees little but hears every careless step. Guard sight is a raycast cone clipped by crates and
+// walls, and the floor is lit by lamps that throw real shadow polygons: stand in the dark and a
+// cone can pass right over you. Throw a breaker switch and its lamps die; toss a brass lure and
+// a guard walks off to check the clink. A guard who glimpses you grows suspicious, searches the
+// spot, then slowly recovers to its route, and every footstep rings out as a noise circle that a
+// guard inside it can hear. Tab opens the recon overlay (routes, cones, lamp reach) and the
+// Level Atlas keeps each cleared vault's best ghost rank: GHOST if no guard ever raised the
+// alarm, SHADOW for a single alert, AGENT for anything louder.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// game/src, by concern: the vault loop (main.js, gameSession.js, screenRouter.js, inputHandler.js),
+// the world (levelCatalog.js, levelLoader.js, geometry.js, gridPathfinder.js, patrolRoutes.js),
+// the guards (guardAi.js, raycastCones.js, suspicionRecovery.js, footstepAcoustics.js), the
+// player's tools (playerController.js, breakerSwitches.js, lureGadget.js), light (shadowPolygons.js,
+// lightingRenderer.js), drawing (sceneRenderer.js, worldRenderer.js, coneRenderer.js,
+// guardRenderer.js, playerRenderer.js, alertMarkers.js, noiseRingRenderer.js, palette.js,
+// viewLayout.js, uiPrimitives.js), screens (hudOverlay.js, reconOverlay.js, atlasRenderer.js,
+// debriefScreen.js), saves and sound (progressStore.js, audioSynth.js) and the cover shots
+// (shotDirector.js, shotRunner.js, reached with ?shot=1..4).
+//
+// This file is the hand-in: it copies game/ and screenshots/ to the output directory and writes
+// dossier.json there. Play it locally with `node serve.ts` and http://localhost:8080; for a dry
+// run of the hand-in, point MAKEFUN_OUTPUT_DIR at a scratch folder instead of /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts && rm -rf out
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
