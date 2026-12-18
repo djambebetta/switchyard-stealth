@@ -77,7 +77,7 @@ export function drawCaught(ctx, W, H, session) {
   ctx.fillText('ALARM!', x + w / 2, y + 66);
   ctx.font = font(16, 700);
   ctx.fillStyle = COLORS.text;
-  const by = session.caughtBy ? `A ${session.caughtBy.type} saw you twice. Break line of sight sooner.` : 'You were seen.';
+  const by = session.caughtBy ? `A ${session.caughtBy.type} confirmed you. Break line of sight sooner.` : 'You were seen.';
   fitFont(ctx, by, 16, w - 40, 700);
   ctx.fillText(by, x + w / 2, y + 102);
   button(ctx, buttons, 'retry', 'RETRY (R)', x + 40, y + h - 70, 180, 46, true);

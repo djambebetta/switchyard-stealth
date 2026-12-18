@@ -1,12 +1,16 @@
 // Composes one frame of a vault in world space, back to front: floor, conduits, lamp shadow veil,
-// patrol tracks, exit, cones, walls, breakers, lamps, rings, lures, actors, markers, words.
+// dead-lamp footprints, patrol tracks, exit, cones, walls, breakers, lamps, rings, lures, actors, markers, words.
 // The same function draws the full game, the shots and the Level Atlas miniatures.
 import { COLORS } from './palette.js';
 import { drawShadowVeil } from './lightingRenderer.js';
-import { drawBreakers, drawConduits, drawExit, drawFloor, drawLampFixtures, drawPatrolTracks, drawWalls } from './worldRenderer.js';
 import {
-  drawAimPreview, drawAlertMeters, drawCones, drawFloaters, drawGuards, drawLures, drawPlayer, drawRings, drawSearchMarkers,
-} from './actorRenderer.js';
+  drawBreakers, drawConduits, drawDeadLampFootprints, drawExit, drawFloor, drawLampFixtures, drawPatrolTracks, drawWalls,
+} from './worldRenderer.js';
+import { drawCones } from './coneRenderer.js';
+import { drawGuards } from './guardRenderer.js';
+import { drawPlayer } from './playerRenderer.js';
+import { drawAimPreview, drawLures, drawRings } from './noiseRingRenderer.js';
+import { drawAlertMeters, drawFloaters, drawSearchMarkers } from './alertMarkers.js';
 
 /**
  * view: {ox, oy, s} screen = o + world * s (CSS px). dpr: device pixel ratio.
@@ -25,12 +29,14 @@ export function drawScene(ctx, session, view, dpr, opts = {}) {
   drawFloor(ctx, level);
   drawConduits(ctx, session, time);
   drawShadowVeil(ctx, session, view.s * dpr, opts.veilKey ?? 'main');
-  drawPatrolTracks(ctx, session, false, !opts.mini);
+  drawDeadLampFootprints(ctx, session);
+  // Faint tracks in play (pause labels live in Recon only); none in the busy Atlas miniatures.
+  if (!opts.mini) drawPatrolTracks(ctx, session, false, false);
   drawExit(ctx, level, time);
-  drawCones(ctx, session);
+  drawCones(ctx, session, !!opts.mini);
   drawWalls(ctx, level);
   drawBreakers(ctx, session, opts.highlightBreaker ?? null, time);
-  drawLampFixtures(ctx, session);
+  if (!opts.mini) drawLampFixtures(ctx, session);
   drawRings(ctx, session);
   drawLures(ctx, session, time);
   if (opts.aimLanding) drawAimPreview(ctx, session, opts.aimLanding);

@@ -14,9 +14,11 @@ const { TILE, hasClearCorridor, hasLineOfSight, pointInPolygon, distance } = awa
 const { routeLegs } = await import(src('patrolRoutes.js'));
 const { findTilePath } = await import(src('gridPathfinder.js'));
 const { castShadowQuads, isPointLit } = await import(src('shadowPolygons.js'));
-const { STATE, updateDetection } = await import(src('suspicionRecovery.js'));
+const { STATE, startSearch, updateDetection, hearNoise } = await import(src('suspicionRecovery.js'));
 const { toggleBreaker } = await import(src('breakerSwitches.js'));
-const { throwLure } = await import(src('lureGadget.js'));
+const { insideLevel, throwLure } = await import(src('lureGadget.js'));
+const { playView, screenToWorld } = await import(src('viewLayout.js'));
+const { stageShot } = await import(src('shotDirector.js'));
 const { sensePlayer } = await import(src('guardAi.js'));
 const { bodyHitsWall } = await import(src('playerController.js'));
 
@@ -234,7 +236,87 @@ for (let i = 0; i < LEVEL_COUNT; i++) {
   check('breaker: the clunk is a noise (ring) nearby guards can hear', heard);
 }
 
-// 8. main.ts hands the entry in.
+// 8. Shots are genuine simulation states: nothing hand-set, every alert explained by the sim.
+{
+  const director = readFileSync(src('shotDirector.js'), 'utf8');
+  const forged = director.match(/\.(state|suspicion|alarm|searchT|peak)\s*=|stats\.\w+\s*(=|\+=)/);
+  check('shots: shotDirector.js never writes guard state, suspicion, alarm, search timers or stats', !forged, forged ? `found "${forged[0]}"` : '');
+  const reasons = new Set(['suspicious', 'spotted', 'heard', 'investigate']);
+  for (const n of [1, 2, 3]) {
+    const s = stageShot(n).session;
+    const unexplained = s.guards.filter((g) => g.state !== STATE.UNAWARE && !sensePlayer(g, s) && !s.log.some((e) => e.guard === g.id && reasons.has(e.event)));
+    const alerted = s.guards.filter((g) => g.state !== STATE.UNAWARE).map((g) => `${g.type}:${g.state}`).join(', ');
+    check(`shot ${n}: outcome is null (not caught, not cleared)`, s.outcome === null, String(s.outcome));
+    check(`shot ${n}: every non-UNAWARE guard is explained by sensePlayer or the event log`, unexplained.length === 0, alerted || 'all calm');
+  }
+  const s1 = stageShot(1).session;
+  const p1 = s1.guards[0];
+  check('shot 1: the near-miss "?" is real: SUSPICIOUS, draining, out of sight, player in a killed lamp footprint',
+    p1.state === STATE.SUSPICIOUS && p1.suspicion > 0.3 && !sensePlayer(p1, s1) && !s1.playerLit
+      && s1.level.lamps.some((l, i) => !s1.lampOn[i] && pointInPolygon(s1.player.x, s1.player.y, s1.level.lampPolygons[i])),
+    `suspicion ${p1.suspicion.toFixed(2)}`);
+  const s2 = stageShot(2).session;
+  const p2 = s2.guards[0];
+  check('shot 2: LAST SEEN search comes from a real sighting (alert counted, player now unseen)',
+    p2.state === STATE.SEARCHING && p2.marker?.kind === 'LAST SEEN' && s2.stats.alerts === 1 && s2.log.some((e) => e.guard === p2.id && e.event === 'spotted') && !sensePlayer(p2, s2));
+  const s3 = stageShot(3).session;
+  const lured = s3.guards.filter((g) => g.marker?.kind === 'NOISE');
+  const apart = lured.length >= 2 ? distance(lured[0].x, lured[0].y, lured[1].x, lured[1].y) / TILE : 0;
+  check('shot 3: the lure pulls two guards, at least 3 tiles apart on screen', lured.length >= 2 && apart >= 3, `${lured.length} lured, ${apart.toFixed(1)} tiles apart`);
+}
+
+// 9. A guard investigating a noise that glimpses the player SPOTS them (alert + grace), never
+//    jumps straight to ALARM; breaking line of sight still recovers.
+{
+  const seen = { strength: 1.5, x: 200, y: 200 };
+  for (const kind of ['NOISE', 'HEARD']) {
+    const g = { state: STATE.UNAWARE, suspicion: 0, peak: 0, alarm: 0, searchT: 0, searchDur: 1 };
+    startSearch(g, 100, 100, kind);
+    const events = [];
+    for (let t = 0; t < 4 && g.state !== STATE.ALARM; t += STEP) {
+      const e = updateDetection(g, seen, STEP);
+      if (e) events.push(e);
+    }
+    check(`detection: a ${kind} search that sees the player emits spotted before alarm`, events[0] === 'spotted' && events.indexOf('alarm') > 0, events.join(' > '));
+    const r = { state: STATE.UNAWARE, suspicion: 0, peak: 0, alarm: 0, searchT: 0, searchDur: 1 };
+    startSearch(r, 100, 100, kind);
+    const first = updateDetection(r, seen, STEP);
+    const fresh = r.marker.kind === 'LAST SEEN' && r.alarm === 0 && r.searchT === r.searchDur;
+    r.arrived = true;
+    let back = null;
+    for (let t = 0; t < 10 && r.state !== STATE.UNAWARE; t += STEP) back = updateDetection(r, null, STEP) ?? back;
+    check(`detection: ${kind} search -> spotted -> line of sight broken -> recovers to UNAWARE`, first === 'spotted' && fresh && r.state === STATE.UNAWARE && back === 'recovered');
+  }
+  // In the engine: play on from the lure shot; any alarm must be preceded by that guard's spotted.
+  const s = stageShot(3).session;
+  for (let t = 0; t < 10 && !s.outcome; t += STEP) stepSession(s, { ...NO_INPUT, sneak: true }, STEP);
+  const badAlarm = s.log.some((e, i) => e.event === 'alarm' && !s.log.slice(0, i).some((p) => p.guard === e.guard && p.event === 'spotted'));
+  check('engine: after a lure, no guard reaches ALARM without first spotting (alert counted)', !badAlarm && (s.outcome !== 'caught' || s.stats.alerts >= 1), `${s.outcome ?? 'still hidden'}, ${s.stats.alerts} alerts`);
+}
+
+// 10. Input edges: off-vault clicks keep the lure; footsteps cannot pin a guard; Atlas cues drain.
+{
+  const s = createSession(0);
+  const before = s.luresLeft;
+  stepSession(s, { ...NO_INPUT, throwAt: { x: 100, y: -300 } }, STEP);
+  check('lure: a throw at y = -300 (a HUD click) does not consume a lure', s.luresLeft === before && s.lures.length === 0, `${s.luresLeft}/${before}`);
+  const view = playView(1280, 720, s.level);
+  const topBar = screenToWorld(view, 640, 20);
+  const bottomBar = screenToWorld(view, 640, 700);
+  const floor = screenToWorld(view, 640, 360);
+  check('lure: clicks on the top / bottom HUD bars map outside the vault; the floor maps inside',
+    !insideLevel(s.level, topBar.x, topBar.y) && !insideLevel(s.level, bottomBar.x, bottomBar.y) && insideLevel(s.level, floor.x, floor.y));
+  const g = { state: STATE.UNAWARE, suspicion: 0, peak: 0, alarm: 0, noiseCd: 0 };
+  hearNoise(g, 10, 10, 'step', false);
+  const once = g.suspicion;
+  hearNoise(g, 10, 10, 'step', false);
+  check('footsteps: a Patrolman/Sweeper gains footstep suspicion at most once per second', once > 0 && g.suspicion === once && g.noiseCd > 0);
+  const p = createSession(3, { preview: true });
+  run(p, 3);
+  check('atlas: preview sessions drain their audio cue queue', p.cues.length === 0 && p.sounds.length === 0);
+}
+
+// 11. main.ts hands the entry in.
 {
   const out = '/tmp/mf-selftest';
   rmSync(out, { recursive: true, force: true });

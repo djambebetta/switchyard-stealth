@@ -43,6 +43,7 @@ export function createGuard(spec, id, level) {
     path: [],
     stepAcc: 0,
     seesPlayer: false,
+    noiseCd: 0,
     cone: [],
   };
   guard.cone = recastCone(guard, level);
@@ -128,6 +129,7 @@ export function stepGuard(guard, session, dt, perceive = true) {
   const arch = ARCHETYPES[guard.type];
   const level = session.level;
   guard.sweepPhase += dt * 1.5;
+  guard.noiseCd = Math.max(0, guard.noiseCd - dt);
   const sighting = perceive ? sensePlayer(guard, session) : null;
   guard.seesPlayer = !!sighting;
   const event = updateDetection(guard, sighting, dt);

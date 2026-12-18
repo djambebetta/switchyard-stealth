@@ -18,9 +18,14 @@ export function lureLandingPoint(session, tx, ty) {
   return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d };
 }
 
-/** Throw a lure if any are left. Returns true when thrown. */
+/** Is (x, y) a world point inside the vault? Clicks on HUD bars or margins map outside it. */
+export function insideLevel(level, x, y) {
+  return x >= 0 && y >= 0 && x <= level.width && y <= level.height;
+}
+
+/** Throw a lure if any are left and the target is inside the vault. Returns true when thrown. */
 export function throwLure(session, tx, ty) {
-  if (session.luresLeft <= 0) return false;
+  if (session.luresLeft <= 0 || !insideLevel(session.level, tx, ty)) return false;
   const p = session.player;
   const land = lureLandingPoint(session, tx, ty);
   const dur = Math.max(0.18, distance(p.x, p.y, land.x, land.y) / FLIGHT_SPEED);

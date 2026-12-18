@@ -20,6 +20,7 @@ export const DETECTION = Object.freeze({
   nearMissPeak: 0.45, // a suspicion peak at least this high, then calm again, is a near miss
   shadowReach: 0.36, // share of a guard's sight range that still sees into shadow
   bumpDistance: 24, // walking into a guard is always noticed
+  noiseCooldown: 1, // seconds before a non-Listener's suspicion can rise again from footsteps
 });
 
 /**
@@ -83,6 +84,12 @@ export function updateDetection(guard, sighting, dt) {
   }
   // SEARCHING
   if (sighting) {
+    // A guard checking out a noise that glimpses the player has *spotted* them: a fresh LAST SEEN
+    // search with an empty alarm meter (an alert, and the same grace as any first sighting).
+    if (guard.marker?.kind !== 'LAST SEEN') {
+      startSearch(guard, sighting.x, sighting.y, 'LAST SEEN');
+      return 'spotted';
+    }
     guard.alarm = Math.min(1, guard.alarm + dt * DETECTION.alarmFillPerSecond * sighting.strength);
     guard.marker = { x: sighting.x, y: sighting.y, kind: 'LAST SEEN' };
     guard.searchT = guard.searchDur;
@@ -130,6 +137,10 @@ export function hearNoise(guard, x, y, kind, isListener) {
     return 'heard';
   }
   if (guard.state === STATE.SEARCHING) return null;
+  // Footsteps nag a Patrolman or Sweeper at most once a second, so circling in earshot cannot
+  // pin a guard in SUSPICIOUS forever.
+  if ((guard.noiseCd ?? 0) > 0) return null;
+  guard.noiseCd = DETECTION.noiseCooldown;
   const wasUnaware = guard.state === STATE.UNAWARE;
   guard.state = STATE.SUSPICIOUS;
   guard.suspicion = Math.min(0.95, guard.suspicion + 0.3);

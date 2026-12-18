@@ -43,7 +43,7 @@ export function drawConduits(ctx, session, time) {
       if (open) {
         ctx.setLineDash([6, 6]);
         ctx.strokeStyle = COLORS.conduitDead;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 4;
         ctx.stroke();
         ctx.setLineDash([]);
       } else {
@@ -147,7 +147,7 @@ export function drawWalls(ctx, level) {
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     if (!r.border) {
-      ctx.strokeStyle = 'rgba(214, 164, 64, 0.55)';
+      ctx.strokeStyle = COLORS.wallBrass;
       ctx.beginPath();
       ctx.moveTo(r.x + 2, r.y + r.h - 2);
       ctx.lineTo(r.x + 2, r.y + 2);
@@ -171,40 +171,89 @@ export function drawBreakers(ctx, session, highlight, time) {
       ctx.arc(x, y, 20, 0, Math.PI * 2);
       ctx.stroke();
     }
+    // A thrown breaker swells to a 28x32 box with a big red lever, so "I killed these" reads.
+    const hw = open ? 14 : 11;
+    const hh = open ? 16 : 13;
     ctx.fillStyle = COLORS.brassDark;
-    ctx.fillRect(x - 11, y - 13, 22, 26);
+    ctx.fillRect(x - hw, y - hh, hw * 2, hh * 2);
     ctx.fillStyle = COLORS.brass;
-    ctx.fillRect(x - 9, y - 11, 18, 22);
+    ctx.fillRect(x - hw + 2, y - hh + 2, hw * 2 - 4, hh * 2 - 4);
     ctx.fillStyle = '#2b2112';
-    ctx.fillRect(x - 3, y - 8, 6, 16);
+    ctx.fillRect(x - 3, y - hh + 5, 6, hh * 2 - 10);
     ctx.fillStyle = open ? '#ef4444' : '#22c55e';
-    ctx.fillRect(x - 6, open ? y + 2 : y - 8, 12, 6);
+    if (open) ctx.fillRect(x - 10, y + 3, 20, 9);
+    else ctx.fillRect(x - 6, y - 8, 12, 6);
     ctx.strokeStyle = '#2b2112';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(x - 9, y - 11, 18, 22);
+    ctx.strokeRect(x - hw + 2, y - hh + 2, hw * 2 - 4, hh * 2 - 4);
   }
+}
+
+/**
+ * Where a killed lamp used to shine: its raycast footprint outlined in dashed indigo over a faint
+ * tint, so the player (and a thumbnail) can see exactly which floor the breaker turned to shadow.
+ */
+export function drawDeadLampFootprints(ctx, session) {
+  const { level } = session;
+  level.lamps.forEach((lamp, i) => {
+    if (session.lampOn[i]) return;
+    const poly = level.lampPolygons[i];
+    ctx.beginPath();
+    ctx.moveTo(poly[0].x, poly[0].y);
+    for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
+    ctx.closePath();
+    ctx.fillStyle = COLORS.deadLampFill;
+    ctx.fill();
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = COLORS.deadLamp;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.setLineDash([]);
+  });
 }
 
 export function drawLampFixtures(ctx, session) {
   session.level.lamps.forEach((lamp, i) => {
     const on = session.lampOn[i];
-    ctx.fillStyle = on ? 'rgba(255, 236, 170, 0.9)' : '#2a3350';
-    ctx.strokeStyle = on ? '#8a6a1c' : '#818cf8';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(lamp.x, lamp.y, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
     if (on) {
+      ctx.fillStyle = 'rgba(255, 236, 170, 0.9)';
+      ctx.strokeStyle = '#8a6a1c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(lamp.x, lamp.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = '#fffbe6';
       ctx.beginPath();
       ctx.arc(lamp.x, lamp.y, 2.5, 0, Math.PI * 2);
       ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(lamp.x - 4, lamp.y - 4);
-      ctx.lineTo(lamp.x + 4, lamp.y + 4);
-      ctx.stroke();
+      return;
     }
+    // Dead fixture: dark disc, bold X and an OFF tag.
+    ctx.fillStyle = '#1e2440';
+    ctx.strokeStyle = COLORS.deadLamp;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(lamp.x, lamp.y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lamp.x - 5, lamp.y - 5);
+    ctx.lineTo(lamp.x + 5, lamp.y + 5);
+    ctx.moveTo(lamp.x + 5, lamp.y - 5);
+    ctx.lineTo(lamp.x - 5, lamp.y + 5);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.font = font(12, 900);
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0b1020';
+    ctx.strokeText('OFF', lamp.x, lamp.y - 15);
+    ctx.fillStyle = '#c7d2fe';
+    ctx.fillText('OFF', lamp.x, lamp.y - 15);
   });
 }

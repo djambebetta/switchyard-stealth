@@ -69,37 +69,37 @@ export function drawAtlas(ctx, W, H, previews, progress, selected, time, dpr) {
     const isSel = selected === i;
     panel(ctx, cx, cy, cellW, cellH, 'rgba(17, 24, 39, 0.96)', isSel ? COLORS.brass : '#334155', 10);
     buttons.push({ id: `vault-${i}`, x: cx, y: cy, w: cellW, h: cellH });
-    // Title strip.
+    // Title strip: a big brass number disc, the vault name, the GHOST / CLEAR badge.
     ctx.fillStyle = COLORS.brass;
     ctx.beginPath();
-    ctx.arc(cx + 18, cy + 17, 11, 0, Math.PI * 2);
+    ctx.arc(cx + 22, cy + 21, 16, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#1c1405';
-    ctx.font = font(14, 900);
+    ctx.font = font(20, 900);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(i + 1), cx + 18, cy + 18);
+    ctx.fillText(String(i + 1), cx + 22, cy + 22);
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.text;
-    fitFont(ctx, s.level.name, 16, cellW - 130, 900);
-    ctx.fillText(s.level.name, cx + 36, cy + 18);
+    fitFont(ctx, s.level.name, 19, cellW - 150, 900);
+    ctx.fillText(s.level.name, cx + 46, cy + 22);
     const badge = rec?.ghost ? { t: '★ GHOST', c: COLORS.ghost } : rec?.cleared ? { t: '✓ CLEAR', c: '#86efac' } : { t: 'OPEN', c: COLORS.textDim };
-    ctx.font = font(14, 900);
+    ctx.font = font(15, 900);
     ctx.textAlign = 'right';
     ctx.fillStyle = badge.c;
-    ctx.fillText(badge.t, cx + cellW - 10, cy + 18);
+    ctx.fillText(badge.t, cx + cellW - 10, cy + 22);
     ctx.textBaseline = 'alphabetic';
     // Live miniature.
-    const mapTop = cy + 34;
-    const mapH = cellH - 42;
-    const side = 96;
+    const mapTop = cy + 42;
+    const mapH = cellH - 48;
+    const side = 78;
     const mapW = cellW - side - 18;
     const scale = Math.min(mapW / s.level.width, mapH / s.level.height);
     const view = { s: scale, ox: cx + 8, oy: mapTop + (mapH - s.level.height * scale) / 2 };
     drawScene(ctx, s, view, dpr, { time, mini: true, veilKey: `atlas-${i}` });
-    // Side column: guards by type, lures, breakers, best time.
+    // Side column: guards by type, then lures and breakers as icon + digit, best time.
     const counts = guardCounts(s);
-    let sy = mapTop + 12;
+    let sy = mapTop + 10;
     const sx = cx + cellW - side - 2;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -117,16 +117,17 @@ export function drawAtlas(ctx, W, H, previews, progress, selected, time, dpr) {
       ctx.font = font(15, 900);
       ctx.fillStyle = counts[type] ? COLORS.text : '#475569';
       ctx.fillText(`×${counts[type]}`, sx + 20, sy + 1);
-      sy += 22;
+      sy += 21;
     }
-    ctx.font = font(11, 800);
+    ctx.font = font(14, 900);
     ctx.fillStyle = COLORS.brass;
-    ctx.fillText(`◆ ${s.level.lures} LURE${s.level.lures === 1 ? '' : 'S'}`, sx, sy + 2);
+    ctx.fillText(`◆${s.level.lures}`, sx + 1, sy + 2);
     ctx.fillStyle = '#a5b4fc';
-    ctx.fillText(`▮ ${s.level.breakers.length} BREAKER${s.level.breakers.length === 1 ? '' : 'S'}`, sx, sy + 20);
+    ctx.fillText(`▮${s.level.breakers.length}`, sx + 38, sy + 2);
     if (rec?.bestTime != null) {
+      ctx.font = font(13, 900);
       ctx.fillStyle = '#86efac';
-      ctx.fillText(`BEST ${formatTime(rec.bestTime)}`, sx, sy + 38);
+      ctx.fillText(formatTime(rec.bestTime), sx + 1, sy + 22);
     }
     ctx.textBaseline = 'alphabetic';
   }

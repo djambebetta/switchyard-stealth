@@ -43,6 +43,7 @@ export function createSession(index, opts = {}) {
     sounds: [],
     cues: [],
     floaters: [],
+    log: [], // recent guard events {t, guard, event}: lets the selftest explain every alert state
     playerLit: false,
     time: 0,
     stats: { alerts: 0, nearMisses: 0, luresUsed: 0, breakersFlipped: 0, recoveries: 0 },
@@ -55,12 +56,17 @@ export function createSession(index, opts = {}) {
   return session;
 }
 
-function floater(session, x, y, text, color) {
-  session.floaters.push({ x, y, text, color, t: 0, life: 1.5 });
+/** A floating word over guard g; it rides above the guard's head (and its meter) as it walks. */
+function floater(session, g, text, color) {
+  session.floaters.push({ x: g.x, y: g.y, follow: g, text, color, t: 0, life: 1.5 });
 }
+
+const LOG_LIMIT = 64;
 
 /** React to what a guard's detection did this step: stats, floating words, audio cues. */
 function reportGuardEvent(session, g, event) {
+  session.log.push({ t: session.time, guard: g.id, event });
+  if (session.log.length > LOG_LIMIT) session.log.shift();
   switch (event) {
     case 'suspicious':
       session.cues.push({ kind: 'suspicious' });
@@ -68,21 +74,21 @@ function reportGuardEvent(session, g, event) {
     case 'spotted':
     case 'heard':
       session.stats.alerts += 1;
-      floater(session, g.x, g.y - 30, event === 'heard' ? 'HEARD YOU!' : 'SPOTTED!', '#fb923c');
+      floater(session, g, event === 'heard' ? 'HEARD YOU!' : 'SPOTTED!', '#fb923c');
       session.cues.push({ kind: 'searching' });
       break;
     case 'investigate':
-      floater(session, g.x, g.y - 58, 'WHAT WAS THAT?', '#fcd34d');
+      floater(session, g, 'WHAT WAS THAT?', '#fcd34d');
       session.cues.push({ kind: 'investigate' });
       break;
     case 'nearMiss':
       session.stats.nearMisses += 1;
-      floater(session, g.x, g.y - 30, 'NEAR MISS!', '#fde047');
+      floater(session, g, 'NEAR MISS!', '#fde047');
       session.cues.push({ kind: 'nearMiss' });
       break;
     case 'recovered':
       session.stats.recoveries += 1;
-      floater(session, g.x, g.y - 30, 'LOST YOU…', '#86efac');
+      floater(session, g, 'LOST YOU…', '#86efac');
       session.cues.push({ kind: 'recovered' });
       break;
     case 'alarm':
@@ -120,7 +126,11 @@ export function stepSession(session, input, dt) {
     if (session.outcome) break;
   }
   if (!session.preview) for (const { guard, event } of deliverSounds(session)) reportGuardEvent(session, guard, event);
-  else session.sounds.length = 0;
+  else {
+    // Atlas miniatures: nothing plays their footsteps, so drop the queues they would build up.
+    session.sounds.length = 0;
+    session.cues.length = 0;
+  }
   stepRings(session, dt);
   for (const f of session.floaters) f.t += dt;
   session.floaters = session.floaters.filter((f) => f.t < f.life);
