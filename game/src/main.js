@@ -1,50 +1,222 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// Boot and the one loop. Input is read each frame, the vault advances in fixed 1/60 s steps,
+// then the frame is painted. Screens: title card, play (with Recon pause, Debrief and Caught
+// cards) and the Level Atlas. ?shot=1..4 hands the frame to shotDirector.js instead.
+import { createInput } from './inputHandler.js';
+import { createSession, ghostRank, stepSession, worstGuardState } from './gameSession.js';
+import { LEVEL_COUNT } from './levelCatalog.js';
+import { drawScene } from './sceneRenderer.js';
+import { drawTopBar, drawBottomBar } from './hudOverlay.js';
+import { drawRecon } from './reconOverlay.js';
+import { createAtlasPreviews, drawAtlas, stepAtlasPreviews } from './atlasRenderer.js';
+import { drawCaught, drawDebrief, drawTitleCard } from './debriefScreen.js';
+import { loadProgress, recordClear } from './progressStore.js';
+import { breakerInReach } from './breakerSwitches.js';
+import { lureLandingPoint } from './lureGadget.js';
+import { hitButton, playView, screenToWorld } from './viewLayout.js';
+import { isMuted, playCues, setTension, toggleMute, unlockAudio } from './audioSynth.js';
+import { stageShot } from './shotDirector.js';
+import { COLORS } from './palette.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
-
+const STEP = 1 / 60;
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const statusLine = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+let W = 0;
+let H = 0;
+let dpr = 1;
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const app = {
+  mode: 'title', // title | play | atlas
+  session: createSession(0),
+  recon: false,
+  progress: loadProgress(),
+  previews: null,
+  atlasSelected: 0,
+  record: null,
+  buttons: [],
+  time: 0,
+};
+
+function announce(text) {
+  if (statusLine) statusLine.textContent = text;
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
+function startVault(index) {
+  app.session = createSession(index);
+  app.mode = 'play';
+  app.recon = false;
+  app.record = null;
+  app.caughtAnnounced = false;
+  announce(`Vault ${index + 1}: ${app.session.level.name}. ${app.session.level.tip}`);
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
+function openAtlas() {
+  app.mode = 'atlas';
+  app.atlasSelected = app.session.index;
+  if (!app.previews) app.previews = createAtlasPreviews(2);
+}
+
+function onButton(id) {
+  if (id === 'start') app.mode = 'play';
+  else if (id === 'atlas') openAtlas();
+  else if (id === 'recon') app.recon = !app.recon;
+  else if (id === 'retry') startVault(app.session.index);
+  else if (id === 'next') {
+    if (app.session.index + 1 >= LEVEL_COUNT) openAtlas();
+    else startVault(app.session.index + 1);
+  } else if (id === 'back') app.mode = 'play';
+  else if (id.startsWith('vault-')) startVault(Number(id.slice(6)));
+}
+
+function handleInput(input) {
+  const { keys, clicks } = input.drain();
+  if (keys.length || clicks.length) unlockAudio();
+  const frame = { interact: false, throwAt: null };
+  for (const code of keys) {
+    if (code === 'KeyM') toggleMute();
+    if (app.mode === 'title') {
+      if (code === 'Enter' || code === 'Space') app.mode = 'play';
+      continue;
+    }
+    if (app.mode === 'atlas') {
+      if (code === 'Escape') app.mode = 'play';
+      const digit = /^Digit([1-9])$/.exec(code);
+      if (digit) startVault(Number(digit[1]) - 1);
+      if (code === 'Enter') startVault(app.atlasSelected);
+      continue;
+    }
+    const s = app.session;
+    if (code === 'KeyR') startVault(s.index);
+    else if (code === 'Escape') openAtlas();
+    else if (s.outcome === 'cleared' && (code === 'Enter' || code === 'KeyN')) onButton('next');
+    else if (s.outcome === 'caught' && code === 'Enter') startVault(s.index);
+    else if (code === 'Tab') app.recon = !app.recon;
+    else if (code === 'KeyE' || code === 'Space') frame.interact = true;
+    else if ((code === 'KeyQ' || code === 'KeyF') && input.mouse.inside) frame.throwAt = { ...input.mouse };
+  }
+  for (const c of clicks) {
+    const b = hitButton(app.buttons, c.x, c.y);
+    if (b) {
+      onButton(b.id);
+      continue;
+    }
+    if (app.mode === 'title') app.mode = 'play';
+    else if (app.mode === 'play' && !app.session.outcome && !app.recon && c.button === 0) frame.throwAt = { x: c.x, y: c.y };
+  }
+  return frame;
+}
+
+function simulate(input, frame, dt, carry) {
+  const s = app.session;
+  if (app.mode !== 'play' || app.recon) return carry;
+  const view = playView(W, H, s.level);
+  const mv = input.moveVector();
+  let throwAt = null;
+  if (frame.throwAt) throwAt = screenToWorld(view, frame.throwAt.x, frame.throwAt.y);
+  let acc = carry + dt;
+  let first = true;
+  while (acc >= STEP) {
+    stepSession(s, {
+      moveX: mv.x,
+      moveY: mv.y,
+      sneak: input.sneaking(),
+      interact: first && frame.interact,
+      throwAt: first ? throwAt : null,
+    }, STEP);
+    first = false;
+    acc -= STEP;
+  }
+  if (first && (frame.interact || throwAt)) stepSession(s, { moveX: 0, moveY: 0, sneak: input.sneaking(), interact: frame.interact, throwAt }, 0);
+  if (s.outcome === 'cleared' && !app.record) {
+    app.record = recordClear(app.progress, s.index, s.level.name, s.stats, s.time, ghostRank(s.stats));
+    announce(`Vault cleared. Rank ${ghostRank(s.stats)}.`);
+  }
+  if (s.outcome === 'caught' && !app.caughtAnnounced) {
+    app.caughtAnnounced = true;
+    announce('Alarm raised. Press R to retry.');
+  }
+  return acc;
+}
+
+/** Paint the play screen (also used by the shot director). */
+export function paintPlay(session, opts = {}) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = COLORS.backdrop;
+  ctx.fillRect(0, 0, W, H);
+  const view = playView(W, H, session.level);
+  drawScene(ctx, session, view, dpr, {
+    time: opts.time ?? app.time,
+    highlightBreaker: session.outcome ? null : breakerInReach(session),
+    aimLanding: opts.aimLanding ?? null,
+  });
+  if (opts.recon) drawRecon(ctx, session, view);
+  drawTopBar(ctx, W, session, opts.banner);
+  let buttons = drawBottomBar(ctx, W, H, session, { recon: opts.recon, muted: isMuted() });
+  if (session.outcome === 'cleared') buttons = drawDebrief(ctx, W, H, session, opts.record ?? null);
+  else if (session.outcome === 'caught') buttons = drawCaught(ctx, W, H, session);
+  return buttons;
+}
+
+function aimLanding(input) {
+  const s = app.session;
+  if (!input.mouse.inside || s.outcome || app.recon || s.luresLeft <= 0) return null;
+  const view = playView(W, H, s.level);
+  const w = screenToWorld(view, input.mouse.x, input.mouse.y);
+  if (w.x < 0 || w.y < 0 || w.x > s.level.width || w.y > s.level.height) return null;
+  return lureLandingPoint(s, w.x, w.y);
+}
+
+function render(input) {
+  if (app.mode === 'atlas') {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    app.buttons = drawAtlas(ctx, W, H, app.previews, app.progress, app.atlasSelected, app.time, dpr);
+    return;
+  }
+  app.buttons = paintPlay(app.session, { recon: app.recon, record: app.record, aimLanding: aimLanding(input) });
+  if (app.mode === 'title') app.buttons = drawTitleCard(ctx, W, H);
+}
+
+function runGame() {
+  const input = createInput(canvas);
+  let last = performance.now();
+  let carry = 0;
+  announce('Switchyard. Press Enter or click to begin.');
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    app.time += dt;
+    const f = handleInput(input);
+    carry = simulate(input, f, dt, carry);
+    if (app.mode === 'atlas') stepAtlasPreviews(app.previews, dt);
+    if (app.mode === 'play') {
+      playCues(app.session);
+      const worst = worstGuardState(app.session);
+      setTension({ UNAWARE: 0, SUSPICIOUS: 0.4, SEARCHING: 0.7, ALARM: 1 }[worst]);
+    }
+    render(input);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+function runShot(n) {
+  const scene = stageShot(n);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
+    resize();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (scene.mode === 'atlas') drawAtlas(ctx, W, H, scene.previews, scene.progress, scene.selected, scene.time, dpr);
+    else paintPlay(scene.session, scene);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -52,83 +224,6 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  announce('Block Dodger. Press Space or click to start.');
-  requestAnimationFrame(frame);
-}
-
-if (shot) runShot(shot);
+const shot = new URLSearchParams(window.location.search).get('shot');
+if (shot) runShot(Number(shot));
 else runGame();
